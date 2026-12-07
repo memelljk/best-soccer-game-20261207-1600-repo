@@ -56,9 +56,21 @@ export function drawScoreboard(ctx, state) {
   ctx.textAlign = 'center';
   ctx.fillText('–', cx, y);
   // Clock: minute plus half, under the board so it never collides.
-  ctx.fillStyle = '#ffffff';
+  // Dark plate behind it, same style as the board plate, so the clock
+  // reads over the crowd dots (the bare text was unreadable at 0').
+  const clockText = `${minute}'  ·  ${halfLabel(elapsed)}`;
   ctx.font = 'bold 17px sans-serif';
-  ctx.fillText(`${minute}'  ·  ${halfLabel(elapsed)}`, cx, y + 38);
+  const clockW = ctx.measureText(clockText).width + 32;
+  ctx.fillStyle = 'rgba(8,12,10,0.88)';
+  roundRect(ctx, cx - clockW / 2, y + 22, clockW, 32, 8);
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(255,255,255,0.35)';
+  ctx.lineWidth = 1.5;
+  roundRect(ctx, cx - clockW / 2, y + 22, clockW, 32, 8);
+  ctx.stroke();
+  ctx.fillStyle = '#ffffff';
+  ctx.textAlign = 'center';
+  ctx.fillText(clockText, cx, y + 38);
 }
 
 export function drawHud(ctx, state) {
