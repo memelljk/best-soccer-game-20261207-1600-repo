@@ -51,6 +51,7 @@ const game = {
   harborShotCd: 0,
   time: 0, // render clock, always runs (crowd, pulses)
   frozen: false, // demo screenshots: hold the frame still
+  stats: { shots: { ember: 0, harbor: 0 }, saves: { ember: 0, harbor: 0 }, steals: { ember: 0, harbor: 0 }, possession: { ember: 0, harbor: 0, loose: 0 } },
 };
 
 function setStatus(text) {
@@ -101,7 +102,7 @@ function bestPassTarget(passer, aimX, aimY) {
       nearestFoe = Math.min(nearestFoe, Math.hypot(foe.x - mate.x, foe.y - mate.y));
     }
     const openness = Math.min(nearestFoe, 220) / 220;
-    const score = align * 2.2 + forward / 300 + openness * 1.4 - dist / 900;
+    const score = align * 2.2 + forward / 200 + openness * 1.4 - dist / 1500;
     if (score > bestScore) { bestScore = score; best = mate; }
   }
   return best;
@@ -111,25 +112,33 @@ function doPass(passer, aimX, aimY) {
   const target = bestPassTarget(passer, aimX, aimY);
   if (!target) return;
   const dist = Math.hypot(target.x - game.ball.x, target.y - game.ball.y);
-  // Lead the receiver slightly, so the pass travels to where they will be.
+  // Lead the receiver — and play the ball into the space ahead of them, not
+  // onto their feet: a pass to a standing man is a tackle waiting to happen.
   const lead = Math.min(0.35, dist / 600);
-  const tx = target.x + target.vx * lead;
+  const dir = TEAMS[passer.team].attackDir;
+  const tx = target.x + target.vx * lead + dir * 100;
   const ty = target.y + target.vy * lead;
   game.ball.receiver = target;
   passer.trapCd = 0.4;
-  kickBall(game.ball, tx, ty, Math.min(640, 380 + dist * 0.55), 0);
+  kickBall(game.ball, tx, ty, Math.min(520, 340 + dist * 0.4), 0);
   audio.pass();
 }
 
-function doShoot(shooter) {
+function doShoot(shooter, wild = false) {
   const team = TEAMS[shooter.team];
   const dist = Math.abs(team.targetX - shooter.x);
-  // Aim at the far post the keeper is not covering, with a little error.
+  // Aim across the mouth: sometimes near post, sometimes far, sometimes
+  // central — a keeper who tracks the ball can reach most of them, and a
+  // shot hit straight at him is his. An AI shot sometimes flies wide.
   const keeper = goalkeeperOf(game.players, shooter.team === 'ember' ? 'harbor' : 'ember');
   const farSide = keeper && keeper.y > GOAL_Y ? -1 : 1;
-  const ty = GOAL_Y + farSide * (26 + Math.random() * 18);
+  const wide = wild && Math.random() < 0.3;
+  const ty = wide
+    ? GOAL_Y + farSide * (58 + Math.random() * 26)
+    : GOAL_Y + (Math.random() * 2 - 1) * 44;
   game.ball.receiver = null;
   shooter.trapCd = 0.4;
+  game.stats.shots[shooter.team]++;
   kickBall(game.ball, team.targetX, ty, 780, 130 + dist * 0.12);
   audio.kick();
 }
@@ -172,15 +181,22 @@ function harborBrain(dt) {
   const carrier = game.ball.owner;
   if (!carrier || carrier.team !== 'harbor') return;
   const distToGoal = Math.abs(TEAMS.harbor.targetX - carrier.x);
-  if (distToGoal < 330 && game.harborShotCd <= 0) {
-    game.harborShotCd = 2.2;
-    doShoot(carrier);
+  if (distToGoal < 500 && game.harborShotCd <= 0) {
+    game.harborShotCd = 2.0;
+    doShoot(carrier, true);
     return;
   }
   const presser = nearestPlayer(game.players, carrier.x, carrier.y, 'ember');
-  if (presser && Math.hypot(presser.x - carrier.x, presser.y - carrier.y) < 55 && game.harborPassCd <= 0) {
-    game.harborPassCd = 1.4;
+  if (presser && Math.hypot(presser.x - carrier.x, presser.y - carrier.y) < 70 && game.harborPassCd <= 0) {
+    game.harborPassCd = 0.9;
     doPass(carrier, TEAMS.harbor.attackDir, (Math.random() - 0.5) * 1.4);
+    return;
+  }
+  // Build the move like a human does: pass on a rhythm, forward to a runner,
+  // instead of dribbling into the press until someone takes it.
+  if (game.harborPassCd <= 0) {
+    game.harborPassCd = 1.2;
+    doPass(carrier, TEAMS.harbor.attackDir, (Math.random() - 0.5) * 1.2);
   }
 }
 
@@ -247,10 +263,16 @@ function update(dt) {
     let mv = moveVector(input);
     if (mv) game.lastInputAt = game.time;
     else if (game.time - game.lastInputAt > IDLE_ASSIST_AFTER) {
-      const dx = game.ball.x - me.x;
-      const dy = game.ball.y - me.y;
-      const d = Math.hypot(dx, dy);
-      mv = d > 30 ? { x: (dx / d) * 0.6, y: (dy / d) * 0.6 } : null;
+      // Hands off: chase the ball — or, with the ball at their feet, carry
+      // it upfield, so the match stays alive as an attract mode.
+      if (game.ball.owner === me) {
+        mv = { x: TEAMS.ember.attackDir * 0.6, y: (GOAL_Y - me.y > 0 ? 0.25 : -0.25) };
+      } else {
+        const dx = game.ball.x - me.x;
+        const dy = game.ball.y - me.y;
+        const d = Math.hypot(dx, dy);
+        mv = d > 30 ? { x: (dx / d) * 0.6, y: (dy / d) * 0.6 } : null;
+      }
     }
     if (mv) {
       const speed = playerSpeed(me, input.keys.has('sprint'));
@@ -299,11 +321,12 @@ function update(dt) {
     const defending = scored === 'ember' ? 'harbor' : 'ember';
     const keeper = goalkeeperOf(game.players, defending);
     const ball = game.ball;
-    const inReach = keeper
-      && Math.abs(keeper.y - ball.y) < 34
-      && ball.z < CROSSBAR_Z
-      && Math.random() < 0.55;
+    game.stats.saveTried = (game.stats.saveTried ?? 0) + 1;
+    const near = keeper && Math.abs(keeper.y - ball.y) < 56 && ball.z < CROSSBAR_Z;
+    if (near) game.stats.saveNear = (game.stats.saveNear ?? 0) + 1;
+    const inReach = near && Math.random() < 0.7;
     if (inReach) {
+      game.stats.saves[defending]++;
       ball.vx = -ball.vx * 0.35;
       ball.vy = (Math.random() - 0.5) * 420;
       ball.vz = 90;
@@ -315,7 +338,11 @@ function update(dt) {
     }
   }
   tryTrap(game.players, game.ball);
-  tryTackles(game.players, game.ball);
+  const thief = tryTackles(game.players, game.ball);
+  if (thief) game.stats.steals[thief.team]++;
+  // Possession clock for the balance readout.
+  if (game.ball.owner) game.stats.possession[game.ball.owner.team] += dt;
+  else game.stats.possession.loose += dt;
 }
 
 function render() {
@@ -385,4 +412,6 @@ function applyDemo() {
 
 resetMatch();
 applyDemo();
+// Debug hook for play-testing (CDP / harness): read-only view of match state.
+window.__valleyKickoff = game;
 requestAnimationFrame(frame);

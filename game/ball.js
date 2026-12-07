@@ -6,7 +6,7 @@ import { GOAL_Y, PITCH, inGoalMouth } from './pitch.js';
 
 export const CROSSBAR_Z = 46;
 const GRAVITY = 620; // px/s^2, pulls a lofted ball back to the grass
-const GROUND_FRICTION = 0.55; // per second, rolling on grass
+const GROUND_FRICTION = 1.0; // per second, rolling on grass
 const AIR_DRAG = 0.12;
 const WALL_BOUNCE = 0.55;
 
@@ -39,8 +39,8 @@ export function updateBall(ball, dt) {
   // ball does not roll straight past them.
   if (ball.receiver) {
     const rd = Math.hypot(ball.receiver.x - ball.x, ball.receiver.y - ball.y);
-    if (rd < 80) {
-      const cushion = Math.max(0, 1 - 2.5 * dt);
+    if (rd < 120) {
+      const cushion = Math.max(0, 1 - 3.5 * dt);
       ball.vx *= cushion;
       ball.vy *= cushion;
     }
@@ -48,13 +48,15 @@ export function updateBall(ball, dt) {
   ball.x += ball.vx * dt;
   ball.y += ball.vy * dt;
   ball.z += ball.vz * dt;
-  if (ball.z > 0) {
-    ball.vz -= GRAVITY * dt;
-    if (ball.z <= 0) {
-      ball.z = 0;
+  if (ball.z <= 0) {
+    // The ball is on the grass: never let it sink under it.
+    ball.z = 0;
+    if (ball.vz < 0) {
       ball.vz = -ball.vz * 0.35; // small bounce, then it settles
       if (Math.abs(ball.vz) < 40) ball.vz = 0;
     }
+  } else {
+    ball.vz -= GRAVITY * dt;
   }
   ball.spin += Math.hypot(ball.vx, ball.vy) * dt * 0.02;
 
